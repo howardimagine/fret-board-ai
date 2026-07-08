@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Chord Bot — AI 和弦進行助手</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #0d0d14; color: #e8e8f0;
+    font-family: -apple-system, "PingFang TC", "Noto Sans TC", sans-serif;
+    height: 100vh; display: flex; flex-direction: column;
+  }
+  header {
+    padding: 12px 20px; border-bottom: 1px solid #26263a;
+    display: flex; align-items: center; gap: 12px; flex-shrink: 0;
+  }
+  header h1 { font-size: 16px; font-weight: 600; letter-spacing: 1px; }
+  header .badge { font-size: 11px; color: #8f8fb8; border: 1px solid #33334d; border-radius: 10px; padding: 2px 8px; }
+  header a { color: #8f8fb8; font-size: 12px; margin-left: auto; text-decoration: none; }
+  header a:hover { color: #c8c8ff; }
+
+  main { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+
+  /* Chat */
+  #chat { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+  .msg { max-width: 720px; line-height: 1.6; font-size: 14px; white-space: pre-wrap; word-break: break-word; }
+  .msg.user { align-self: flex-end; background: #2a2a45; border-radius: 14px 14px 4px 14px; padding: 10px 14px; }
+  .msg.bot  { align-self: flex-start; background: #17172a; border: 1px solid #26263a; border-radius: 14px 14px 14px 4px; padding: 12px 16px; }
+  .msg.bot.thinking { color: #8f8fb8; font-style: italic; }
+  .msg.err { align-self: center; color: #ff8f8f; font-size: 12px; }
+
+  /* Progression card (inside bot message) */
+  .prog-card { margin-top: 12px; border-top: 1px solid #33334d; padding-top: 12px; }
+  .prog-meta { font-size: 12px; color: #8f8fb8; margin-bottom: 8px; }
+  .prog-chords { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .prog-chip {
+    background: #22223a; border: 1px solid #3a3a5c; border-radius: 8px;
+    padding: 6px 12px; font-size: 15px; font-weight: 600; color: #c8c8ff;
+  }
+  .prog-chip small { display: block; font-size: 10px; font-weight: 400; color: #7a7aa0; }
+  .prog-chip.active { background: #4a4aff33; border-color: #7a7aff; color: #fff; }
+  .prog-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .prog-controls button {
+    background: #4a4ad4; color: #fff; border: none; border-radius: 8px;
+    padding: 8px 18px; font-size: 14px; cursor: pointer; font-weight: 600;
+  }
+  .prog-controls button:hover { background: #5c5cf0; }
+  .prog-controls button.stop { background: #d44a6a; }
+  .prog-controls select, .prog-controls input {
+    background: #17172a; color: #e8e8f0; border: 1px solid #3a3a5c;
+    border-radius: 6px; padding: 6px 8px; font-size: 13px;
+  }
+  .prog-controls input[type=number] { width: 64px; }
+  .prog-controls label { font-size: 12px; color: #8f8fb8; }
+
+  /* Chord diagrams row */
+  .diagrams { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+  .diagram { text-align: center; border-radius: 8px; padding: 4px; border: 1px solid transparent; }
+  .diagram.active { border-color: #7a7aff; background: #4a4aff1a; }
+  .diagram .dg-name { font-size: 12px; color: #c8c8ff; font-weight: 600; margin-bottom: 2px; }
+
+  /* Input bar */
+  #inputBar {
+    display: flex; gap: 10px; padding: 14px 20px; border-top: 1px solid #26263a; flex-shrink: 0;
+  }
+  #inputBox {
+    flex: 1; background: #17172a; border: 1px solid #33334d; border-radius: 12px;
+    color: #e8e8f0; padding: 12px 16px; font-size: 14px; resize: none; height: 48px;
+    font-family: inherit; outline: none;
+  }
+  #inputBox:focus { border-color: #5c5cf0; }
+  #sendBtn {
+    background: #4a4ad4; color: #fff; border: none; border-radius: 12px;
+    padding: 0 24px; font-size: 14px; font-weight: 600; cursor: pointer;
+  }
+  #sendBtn:disabled { opacity: 0.4; cursor: default; }
+
+  .hint { text-align: center; font-size: 12px; color: #55557a; padding: 0 20px 10px; }
+  .suggestions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; padding: 6px 20px; }
+  .suggestions button {
+    background: none; border: 1px solid #33334d; color: #8f8fb8; border-radius: 14px;
+    padding: 5px 12px; font-size: 12px; cursor: pointer;
+  }
+  .suggestions button:hover { border-color: #5c5cf0; color: #c8c8ff; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>🎸 Chord Bot</h1>
+  <span class="badge">Claude Opus 4.8</span>
+  <a href="guitar-fretboard_2.html">← Fretboard App</a>
+</header>
+
+<main>
+  <div id="chat">
+    <div class="msg bot">嗨!我是和弦進行助手 🎵
+你可以:
+• 描述想要的感覺,我幫你生成和弦進行(例:「給我一個溫暖的 lo-fi 進行」)
+• 貼上 YouTube 連結,我分析那首歌的和弦進行
+• 生成後可以直接播放,支援掃弦 / 分解 / 指彈等彈法,播放時會顯示所有和弦按法</div>
+  </div>
+  <div class="suggestions">
+    <button>給我一個 C 大調的抒情和弦進行</button>
+    <button>經典的卡農和弦進行</button>
+    <button>爵士風格的 2-5-1 進行,D 小調</button>
+  </div>
+  <div id="inputBar">
+    <textarea id="inputBox" placeholder="描述想要的和弦進行,或貼上 YouTube 連結…" rows="1"></textarea>
+    <button id="sendBtn">送出</button>
+  </div>
+  <div class="hint">Enter 送出 · Shift+Enter 換行</div>
+</main>
+
+<script>
+// ============================================================
+// CHORD ENGINE — name → fingering (frets) → notes
+// ============================================================
+const NOTE_IDX = { C:0,'C#':1,Db:1,D:2,'D#':3,Eb:3,E:4,F:5,'F#':6,Gb:6,G:7,'G#':8,Ab:8,A:9,'A#':10,Bb:10,B:11 };
+const OPEN_MIDI = [40, 45, 50, 55, 59, 64]; // E2 A2 D3 G3 B3 E4 (low→high)
+
+// Common open-position shapes (frets low-E → high-e, -1 = muted)
+const OPEN_SHAPES = {
+  'C':[-1,3,2,0,1,0],'Cmaj7':[-1,3,2,0,0,0],'C7':[-1,3,2,3,1,0],'Cadd9':[-1,3,2,0,3,0],
+  'A':[-1,0,2,2,2,0],'Am':[-1,0,2,2,1,0],'A7':[-1,0,2,0,2,0],'Am7':[-1,0,2,0,1,0],
+  'Amaj7':[-1,0,2,1,2,0],'Asus2':[-1,0,2,2,0,0],'Asus4':[-1,0,2,2,3,0],
+  'G':[3,2,0,0,0,3],'G7':[3,2,0,0,0,1],'Gmaj7':[3,2,0,0,0,2],
+  'E':[0,2,2,1,0,0],'Em':[0,2,2,0,0,0],'E7':[0,2,0,1,0,0],'Em7':[0,2,0,0,0,0],
+  'Emaj7':[0,2,1,1,0,0],'Esus4':[0,2,2,2,0,0],
+  'D':[-1,-1,0,2,3,2],'Dm':[-1,-1,0,2,3,1],'D7':[-1,-1,0,2,1,2],'Dm7':[-1,-1,0,2,1,1],
+  'Dmaj7':[-1,-1,0,2,2,2],'Dsus2':[-1,-1,0,2,3,0],'Dsus4':[-1,-1,0,2,3,3],
+  'B7':[-1,2,1,2,0,2],'Fmaj7':[-1,-1,3,2,1,0],
+};
+// Movable barre templates, relative to barre fret (E-form: root on 6th string; A-form: root on 5th)
+const BARRE_E = { '':[0,2,2,1,0,0],'m':[0,2,2,0,0,0],'7':[0,2,0,1,0,0],'m7':[0,2,0,0,0,0],'maj7':[0,2,1,1,0,0],'sus4':[0,2,2,2,0,0] };
+const BARRE_A = { '':[-1,0,2,2,2,0],'m':[-1,0,2,2,1,0],'7':[-1,0,2,0,2,0],'m7':[-1,0,2,0,1,0],'maj7':[-1,0,2,1,2,0],'sus2':[-1,0,2,2,0,0],'sus4':[-1,0,2,2,3,0],'dim':[-1,0,1,2,1,-1],'m7b5':[-1,0,1,0,1,-1] };
+// Unsupported qualities degrade to the nearest playable one
+const QUALITY_FALLBACK = { '9':'7','11':'7','13':'7','add9':'','6':'','m6':'m','m9':'m7','madd9':'m','aug':'','dim7':'dim','7sus4':'sus4','maj9':'maj7','mmaj7':'m7','5':'' };
+
+function parseChord(name) {
+  const m = String(name).trim().match(/^([A-G][#b]?)(.*)$/);
+  if (!m) return null;
+  let q = m[2].replace(/^(maj|Maj|M)(?=7|9)/, 'maj').replace(/^(min|-)/, 'm').replace(/^M$/, 'maj7');
+  if (q === 'M') q = '';
+  return { root: m[1], quality: q };
+}
+
+// → { frets:[6], barre: fret|0 } or null
+function getChordShape(name) {
+  const pc = parseChord(name);
+  if (!pc || NOTE_IDX[pc.root] === undefined) return null;
+  let q = pc.quality;
+  for (let i = 0; i < 3 && !(OPEN_SHAPES[pc.root + q] || BARRE_E[q] || BARRE_A[q]); i++) {
+    if (QUALITY_FALLBACK[q] === undefined) break;
+    q = QUALITY_FALLBACK[q];
+  }
+  if (OPEN_SHAPES[pc.root + q]) return { frets: OPEN_SHAPES[pc.root + q].slice(), barre: 0 };
+
+  const idx = NOTE_IDX[pc.root];
+  const eFret = ((idx - 4) % 12 + 12) % 12 || 12;  // root on 6th string
+  const aFret = ((idx - 9) % 12 + 12) % 12 || 12;  // root on 5th string
+  const opts = [];
+  if (BARRE_E[q]) opts.push({ tpl: BARRE_E[q], fret: eFret });
+  if (BARRE_A[q]) opts.push({ tpl: BARRE_A[q], fret: aFret });
+  if (!opts.length) return null;
+  opts.sort((a, b) => a.fret - b.fret);
+  const { tpl, fret } = opts[0];
+  return { frets: tpl.map(f => f < 0 ? -1 : f + fret), barre: fret };
+}
+
+function chordMidis(shape) {
+  const out = [];
+  shape.frets.forEach((f, i) => { if (f >= 0) out.push(OPEN_MIDI[i] + f); });
+  return out;
+}
+const midiFreq = m => 440 * Math.pow(2, (m - 69) / 12);
+
+// ============================================================
+// SVG CHORD DIAGRAM
+// ============================================================
+function chordDiagramSVG(name, shape) {
+  if (!shape) return `<div class="dg-name">${name}</div><div style="font-size:11px;color:#7a7aa0">無指法圖</div>`;
+  const fretted = shape.frets.filter(f => f > 0);
+  const minF = fretted.length ? Math.min(...fretted) : 1;
+  const maxF = fretted.length ? Math.max(...fretted) : 4;
+  const base = maxF > 4 ? minF : 1;           // show position marker when up the neck
+  const W = 74, H = 92, left = 12, top = 18, sw = 10, fh = 16, nFrets = 4;
+  let s = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">`;
+  // nut or base-fret label
+  if (base === 1) s += `<rect x="${left}" y="${top - 2.5}" width="${sw * 5}" height="2.5" fill="#c8c8ff"/>`;
+  else s += `<text x="${left - 3}" y="${top + fh * 0.7}" font-size="9" fill="#8f8fb8" text-anchor="end">${base}</text>`;
+  // grid
+  for (let i = 0; i <= 5; i++) s += `<line x1="${left + i * sw}" y1="${top}" x2="${left + i * sw}" y2="${top + fh * nFrets}" stroke="#55557a" stroke-width="1"/>`;
+  for (let i = 0; i <= nFrets; i++) s += `<line x1="${left}" y1="${top + i * fh}" x2="${left + sw * 5}" y2="${top + i * fh}" stroke="#55557a" stroke-width="1"/>`;
+  // barre bar
+  if (shape.barre > 0) {
+    const y = top + (shape.barre - base + 0.5) * fh;
+    s += `<rect x="${left - 2}" y="${y - 3.5}" width="${sw * 5 + 4}" height="7" rx="3.5" fill="#7a7aff" opacity="0.85"/>`;
+  }
+  // dots + open/mute markers
+  shape.frets.forEach((f, i) => {
+    const x = left + i * sw;
+    if (f < 0) s += `<text x="${x}" y="${top - 5}" font-size="8" fill="#8f8fb8" text-anchor="middle">✕</text>`;
+    else if (f === 0) s += `<circle cx="${x}" cy="${top - 8}" r="2.8" fill="none" stroke="#8f8fb8" stroke-width="1"/>`;
+    else if (f !== shape.barre) {
+      const y = top + (f - base + 0.5) * fh;
+      s += `<circle cx="${x}" cy="${y}" r="3.6" fill="#c8c8ff"/>`;
+    }
+  });
+  s += `</svg>`;
+  return `<div class="dg-name">${name}</div>${s}`;
+}
+
+// ============================================================
+// AUDIO — pluck synth + playback styles
+// ============================================================
+let ctx = null;
+const getCtx = () => (ctx ||= new (window.AudioContext || window.webkitAudioContext)());
+
+function pluck(freq, when, vol = 0.3, dur = 1.2) {
+  const c = getCtx();
+  const gain = c.createGain();
+  gain.gain.setValueAtTime(0, when);
+  gain.gain.linearRampToValueAtTime(vol, when + 0.006);
+  gain.gain.setTargetAtTime(0, when + 0.05, dur * 0.3);
+  const lp = c.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.setValueAtTime(freq * 5, when);
+  lp.frequency.exponentialRampToValueAtTime(freq * 1.8, when + dur * 0.6);
+  [['sawtooth', 1, 0.5], ['triangle', 2, 0.15]].forEach(([type, mul, amp]) => {
+    const o = c.createOscillator();
+    o.type = type; o.frequency.value = freq * mul;
+    o.detune.value = (Math.random() - 0.5) * 6;
+    const g = c.createGain(); g.gain.value = amp;
+    o.connect(g); g.connect(lp);
+    o.start(when); o.stop(when + dur + 0.3);
+  });
+  lp.connect(gain); gain.connect(c.destination);
+}
+
+function strumChord(midis, when, dir = 'down', vol = 0.3, dur = 1.4) {
+  const order = dir === 'down' ? midis : midis.slice().reverse();
+  order.forEach((m, i) => pluck(midiFreq(m), when + i * 0.014, vol * (1 - i * 0.06), dur));
+}
+
+// Per-bar event patterns; t in beats, relative to bar start
+const STYLES = {
+  strum: {
+    label: '掃弦 Strum',
+    events: b => [ {t:0,fn:'d',v:.34},{t:1,fn:'d',v:.24},{t:1.5,fn:'u',v:.18},{t:2.5,fn:'u',v:.2},{t:3,fn:'d',v:.26},{t:3.5,fn:'u',v:.18} ].filter(e => e.t < b),
+  },
+  arpeggio: {
+    label: '分解和弦 Arpeggio',
+    events: b => Array.from({ length: b * 2 }, (_, k) => ({ t: k * 0.5, fn: 'note', pick: [0,1,2,3,2,1][k % 6], v: .3 })),
+  },
+  fingerpick: {
+    label: '指彈 Travis',
+    events: b => [ {t:0,fn:'note',pick:0,v:.34},{t:.5,fn:'note',pick:2,v:.24},{t:1,fn:'note',pick:'alt',v:.3},{t:1.5,fn:'note',pick:3,v:.24},{t:2,fn:'note',pick:0,v:.32},{t:2.5,fn:'note',pick:2,v:.24},{t:3,fn:'note',pick:'alt',v:.3},{t:3.5,fn:'note',pick:3,v:.24} ].filter(e => e.t < b),
+  },
+  block: {
+    label: '長音 Let Ring',
+    events: () => [{ t: 0, fn: 'd', v: .3, ring: true }],
+  },
+};
+
+// ── Player: one active progression at a time ──
+const player = { active: null, timer: null, ui: null };
+
+function stopPlayback() {
+  if (player.timer) clearInterval(player.timer);
+  player.timer = null; player.active = null;
+  if (player.ui) {
+    player.ui.card.querySelectorAll('.prog-chip.active,.diagram.active').forEach(el => el.classList.remove('active'));
+    player.ui.btn.textContent = '▶ 播放';
+    player.ui.btn.classList.remove('stop');
+    player.ui = null;
+  }
+}
+
+function startPlayback(prog, card) {
+  stopPlayback();
+  const c = getCtx();
+  if (c.state === 'suspended') c.resume();
+  const btn = card.querySelector('.play-btn');
+  const bpm = Math.max(40, Math.min(220, parseInt(card.querySelector('.bpm-input').value) || 80));
+  const styleKey = card.querySelector('.style-sel').value;
+  const beat = 60 / bpm;
+
+  const state = { prog, idx: 0, nextBarTime: c.currentTime + 0.1, highlights: [] };
+  player.active = state;
+  player.ui = { card, btn };
+  btn.textContent = '⏹ 停止';
+  btn.classList.add('stop');
+
+  const shapes = prog.progression.map(ch => getChordShape(ch.chord));
+
+  player.timer = setInterval(() => {
+    if (!player.active) return;
+    while (state.nextBarTime < c.currentTime + 0.15) {
+      const step = prog.progression[state.idx];
+      const shape = shapes[state.idx];
+      const beats = step.beats || 4;
+      if (shape) {
+        const midis = chordMidis(shape);
+        const bass = midis[0], top3 = midis.slice(-3);
+        for (const ev of STYLES[styleKey].events(beats)) {
+          const t = state.nextBarTime + ev.t * beat;
+          if (ev.fn === 'd') strumChord(midis, t, 'down', ev.v, ev.ring ? beats * beat : 1.4);
+          else if (ev.fn === 'u') strumChord(top3.concat(midis.slice(-4, -3)), t, 'up', ev.v, 1.0);
+          else {
+            let m;
+            if (ev.pick === 'alt') m = midis[1] ?? bass;
+            else if (ev.pick === 0) m = bass;
+            else m = top3[ev.pick - 1] ?? midis[midis.length - 1];
+            pluck(midiFreq(m), t, ev.v, 1.3);
+          }
+        }
+      }
+      state.highlights.push({ idx: state.idx, time: state.nextBarTime });
+      state.nextBarTime += beats * beat;
+      state.idx = (state.idx + 1) % prog.progression.length; // loop
+    }
+  }, 30);
+
+  // Highlight loop
+  (function raf() {
+    if (player.active !== state) return;
+    while (state.highlights.length && state.highlights[0].time <= c.currentTime) {
+      const { idx } = state.highlights.shift();
+      card.querySelectorAll('.prog-chip').forEach((el, i) => el.classList.toggle('active', i === idx));
+      card.querySelectorAll('.diagram').forEach((el, i) => el.classList.toggle('active', i === idx));
+    }
+    requestAnimationFrame(raf);
+  })();
+}
+
+// ============================================================
+// PROGRESSION CARD RENDERING
+// ============================================================
+function renderProgressionCard(prog) {
+  const card = document.createElement('div');
+  card.className = 'prog-card';
+  const meta = [prog.key && `調性 ${prog.key}`, prog.bpm && `${prog.bpm} BPM`, prog.style && prog.style].filter(Boolean).join(' · ');
+  const chips = prog.progression.map(ch => `<div class="prog-chip">${ch.chord}<small>${ch.beats || 4} 拍</small></div>`).join('');
+  const diagrams = prog.progression.map(ch => `<div class="diagram">${chordDiagramSVG(ch.chord, getChordShape(ch.chord))}</div>`).join('');
+  const styleOpts = Object.entries(STYLES).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('');
+  card.innerHTML = `
+    <div class="prog-meta">${meta}</div>
+    <div class="prog-chords">${chips}</div>
+    <div class="prog-controls">
+      <button class="play-btn">▶ 播放</button>
+      <label>彈法 <select class="style-sel">${styleOpts}</select></label>
+      <label>BPM <input class="bpm-input" type="number" value="${prog.bpm || 80}" min="40" max="220"></label>
+    </div>
+    <div class="diagrams">${diagrams}</div>`;
+  card.querySelector('.play-btn').addEventListener('click', () => {
+    if (player.ui && player.ui.card === card) stopPlayback();
+    else startPlayback(prog, card);
+  });
+  return card;
+}
+
+// ============================================================
+// CLAUDE CHAT
+// ============================================================
+const SYSTEM_PROMPT = `你是一位吉他和弦進行專家助理,用繁體中文回覆,語氣友善簡潔。
+
+規則:
+1. 當使用者要求和弦進行、或你分析出一首歌的和弦進行時,先用 2-4 句話簡短說明,然後在回覆最後附上一個 \`\`\`json 程式碼區塊,格式:
+{"key":"C","bpm":80,"style":"pop ballad","progression":[{"chord":"C","beats":4},{"chord":"Am","beats":4},{"chord":"F","beats":4},{"chord":"G","beats":4}]}
+2. chord 名稱限用:大三和弦(C)、小三和弦(Cm)、屬七(C7)、大七(Cmaj7)、小七(Cm7)、sus2、sus4、dim、m7b5、add9、6、m6;根音可用 #/b。避免使用轉位(slash chord)與延伸和弦,若原曲有,簡化為上述和弦。
+3. progression 建議 4-8 個和弦,beats 為該和弦持續拍數(通常 2 或 4)。
+4. 收到「[YouTube 影片資訊]」時,根據歌名與演出者判斷該歌曲的和弦進行;若不完全確定,說明這是常見彈奏版本。無法辨識時請直接說明並請使用者提供歌名。
+5. 與音樂無關的問題,禮貌地引導回和弦主題。`;
+
+const history = []; // {role, content}
+
+async function callClaude(messages) {
+  // Preferred path: local proxy (key stays in .env server-side)
+  try {
+    const r = await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ system: SYSTEM_PROMPT, messages }),
+    });
+    if (r.ok) return await r.json();
+    if (r.status !== 404) throw new Error((await r.json()).error?.message || `API 錯誤 ${r.status}`);
+  } catch (e) {
+    if (!(e instanceof TypeError) && !/404/.test(String(e))) throw e;
+  }
+  // Static-hosting fallback (GitHub Pages): direct browser call with user-supplied key
+  let key = localStorage.getItem('anthropic_key');
+  if (!key) {
+    key = prompt('此為靜態預覽,沒有後端 proxy。\n請輸入你的 Anthropic API Key(只存在瀏覽器 localStorage):');
+    if (!key) throw new Error('需要 API Key 才能對話');
+    localStorage.setItem('anthropic_key', key.trim());
+  }
+  const r = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-api-key': key.trim(),
+      'anthropic-version': '2023-06-01',
+      'anthropic-dangerous-direct-browser-access': 'true',
+    },
+    body: JSON.stringify({ model: 'claude-opus-4-8', max_tokens: 4096, system: SYSTEM_PROMPT, messages }),
+  });
+  if (!r.ok) {
+    if (r.status === 401) localStorage.removeItem('anthropic_key');
+    throw new Error((await r.json()).error?.message || `API 錯誤 ${r.status}`);
+  }
+  return await r.json();
+}
+
+async function resolveYoutube(text) {
+  const m = text.match(/https:\/\/(?:www\.)?(?:youtube\.com\/watch\?[^\s]+|youtu\.be\/[^\s]+|youtube\.com\/shorts\/[^\s]+)/);
+  if (!m) return text;
+  const url = m[0];
+  try {
+    let r = await fetch('/api/youtube?url=' + encodeURIComponent(url));
+    if (!r.ok) r = await fetch('https://noembed.com/embed?url=' + encodeURIComponent(url)); // static-hosting fallback
+    const info = await r.json();
+    if (info.title) return `${text}\n\n[YouTube 影片資訊] 標題:${info.title}|頻道:${info.author_name || '未知'}`;
+  } catch { /* oEmbed failed — send as-is */ }
+  return text + '\n\n[YouTube 影片資訊] 無法取得影片標題,請根據網址或詢問使用者歌名。';
+}
+
+// ── UI wiring ──
+const chatEl = document.getElementById('chat');
+const inputEl = document.getElementById('inputBox');
+const sendBtn = document.getElementById('sendBtn');
+
+function addMsg(cls, text) {
+  const el = document.createElement('div');
+  el.className = 'msg ' + cls;
+  el.textContent = text;
+  chatEl.appendChild(el);
+  chatEl.scrollTop = chatEl.scrollHeight;
+  return el;
+}
+
+async function send() {
+  const raw = inputEl.value.trim();
+  if (!raw || sendBtn.disabled) return;
+  inputEl.value = '';
+  addMsg('user', raw);
+  sendBtn.disabled = true;
+  const pending = addMsg('bot thinking', '思考中…');
+  try {
+    const content = await resolveYoutube(raw);
+    history.push({ role: 'user', content });
+    if (history.length > 20) history.splice(0, history.length - 20);
+
+    const resp = await callClaude(history);
+    if (resp.stop_reason === 'refusal') throw new Error('這個請求被拒絕了,換個方式問問看');
+    const text = (resp.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
+    history.push({ role: 'assistant', content: text });
+
+    // Split out the ```json progression block
+    const jm = text.match(/```json\s*([\s\S]*?)```/);
+    pending.classList.remove('thinking');
+    pending.textContent = jm ? text.replace(jm[0], '').trim() : text;
+    if (jm) {
+      try {
+        const prog = JSON.parse(jm[1]);
+        if (Array.isArray(prog.progression) && prog.progression.length) {
+          pending.appendChild(renderProgressionCard(prog));
+        }
+      } catch { /* malformed JSON — plain text already shown */ }
+    }
+  } catch (e) {
+    pending.remove();
+    addMsg('err', '⚠ ' + e.message);
+    history.pop(); // drop the failed user turn so retry is clean
+  } finally {
+    sendBtn.disabled = false;
+    chatEl.scrollTop = chatEl.scrollHeight;
+    inputEl.focus();
+  }
+}
+
+sendBtn.addEventListener('click', send);
+inputEl.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+});
+document.querySelectorAll('.suggestions button').forEach(b =>
+  b.addEventListener('click', () => { inputEl.value = b.textContent; send(); }));
+</script>
+</body>
+</html>
