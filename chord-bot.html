@@ -350,6 +350,7 @@ function renderProgressionCard(prog) {
     <div class="prog-chords">${chips}</div>
     <div class="prog-controls">
       <button class="play-btn">▶ 播放</button>
+      <button class="fb-btn" style="background:#2a8a5c">🎸 到指板演奏</button>
       <label>彈法 <select class="style-sel">${styleOpts}</select></label>
       <label>BPM <input class="bpm-input" type="number" value="${prog.bpm || 80}" min="40" max="220"></label>
     </div>
@@ -357,6 +358,10 @@ function renderProgressionCard(prog) {
   card.querySelector('.play-btn').addEventListener('click', () => {
     if (player.ui && player.ui.card === card) stopPlayback();
     else startPlayback(prog, card);
+  });
+  card.querySelector('.fb-btn').addEventListener('click', () => {
+    localStorage.setItem('chordbot_handoff', JSON.stringify(prog));
+    location.href = 'guitar-fretboard_2.html';
   });
   return card;
 }

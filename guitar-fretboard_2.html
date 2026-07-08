@@ -2536,6 +2536,9 @@
     <button class="breathe-settings-btn" id="breatheSettingsBtn" title="Melody settings">⚙</button>
   </div>
 
+  <!-- Chord Bot drawer toggle -->
+  <button id="cbToggle" title="AI 和弦進行助手">💬 CHORD AI</button>
+
   <!-- Breathe Settings Popup -->
   <div class="breathe-settings-popup" id="breatheSettingsPopup">
     <div class="bsp-arrow"></div>
@@ -8125,6 +8128,423 @@ document.getElementById('fretboardInner').addEventListener('touchend', e => {
 buildFretboard();
 renderStepUI();
 syncLofiBPM();
+</script>
+
+<!-- ═══════════════════════════════════════════
+     CHORD BOT — AI 和弦進行助手 (drawer)
+     生成和弦進行 → 用 playString 音色引擎演奏 → 按法即時投影到指板
+════════════════════════════════════════════ -->
+<style>
+  #cbToggle {
+    background: none; border: 1px solid #3a3a5c; color: #8f8fb8; border-radius: 8px;
+    padding: 6px 12px; font-size: 11px; letter-spacing: 1px; cursor: pointer;
+    margin-left: 10px; font-weight: 600; transition: all 0.2s;
+  }
+  #cbToggle:hover, #cbToggle.open { border-color: #7a7aff; color: #c8c8ff; background: #4a4aff1a; }
+
+  #cbDrawer {
+    position: fixed; top: 0; right: 0; bottom: 0; width: 400px; max-width: 92vw;
+    background: #101020f5; border-left: 1px solid #33334d; z-index: 900;
+    display: flex; flex-direction: column;
+    transform: translateX(100%); transition: transform 0.28s cubic-bezier(0.4, 0, 0.2, 1);
+    backdrop-filter: blur(8px);
+  }
+  #cbDrawer.open { transform: translateX(0); }
+  .cb-head { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid #26263a; }
+  .cb-head b { font-size: 13px; letter-spacing: 1px; color: #c8c8ff; }
+  .cb-head small { color: #55557a; font-size: 10px; }
+  .cb-close { margin-left: auto; background: none; border: none; color: #8f8fb8; font-size: 18px; cursor: pointer; }
+  .cb-close:hover { color: #fff; }
+
+  #cbChat { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+  .cb-msg { max-width: 100%; line-height: 1.55; font-size: 13px; white-space: pre-wrap; word-break: break-word; }
+  .cb-msg.user { align-self: flex-end; background: #2a2a45; border-radius: 12px 12px 4px 12px; padding: 8px 12px; }
+  .cb-msg.bot  { align-self: flex-start; background: #17172a; border: 1px solid #26263a; border-radius: 12px 12px 12px 4px; padding: 10px 12px; }
+  .cb-msg.bot.cb-thinking { color: #8f8fb8; font-style: italic; }
+  .cb-msg.cb-err { align-self: center; color: #ff8f8f; font-size: 11px; }
+
+  .cb-card { margin-top: 10px; border-top: 1px solid #33334d; padding-top: 10px; }
+  .cb-meta { font-size: 11px; color: #8f8fb8; margin-bottom: 6px; }
+  .cb-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }
+  .cb-chip { background: #22223a; border: 1px solid #3a3a5c; border-radius: 6px; padding: 4px 9px;
+             font-size: 13px; font-weight: 600; color: #c8c8ff; }
+  .cb-chip small { display: block; font-size: 9px; font-weight: 400; color: #7a7aa0; }
+  .cb-chip.active { background: #4a4aff33; border-color: #7a7aff; color: #fff; }
+  .cb-ctrl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .cb-ctrl button { background: #4a4ad4; color: #fff; border: none; border-radius: 7px;
+                    padding: 7px 14px; font-size: 13px; cursor: pointer; font-weight: 600; }
+  .cb-ctrl button:hover { background: #5c5cf0; }
+  .cb-ctrl button.cb-stop { background: #d44a6a; }
+  .cb-ctrl select, .cb-ctrl input { background: #17172a; color: #e8e8f0; border: 1px solid #3a3a5c;
+                                    border-radius: 5px; padding: 4px 6px; font-size: 12px; }
+  .cb-ctrl input[type=number] { width: 56px; }
+  .cb-ctrl label { font-size: 11px; color: #8f8fb8; }
+
+  .cb-sug { display: flex; gap: 6px; flex-wrap: wrap; padding: 6px 14px; }
+  .cb-sug button { background: none; border: 1px solid #33334d; color: #8f8fb8; border-radius: 12px;
+                   padding: 4px 10px; font-size: 11px; cursor: pointer; }
+  .cb-sug button:hover { border-color: #5c5cf0; color: #c8c8ff; }
+  .cb-input-bar { display: flex; gap: 8px; padding: 12px 14px; border-top: 1px solid #26263a; }
+  #cbInput { flex: 1; background: #17172a; border: 1px solid #33334d; border-radius: 10px;
+             color: #e8e8f0; padding: 10px 12px; font-size: 13px; resize: none; height: 42px;
+             font-family: inherit; outline: none; }
+  #cbInput:focus { border-color: #5c5cf0; }
+  #cbSend { background: #4a4ad4; color: #fff; border: none; border-radius: 10px;
+            padding: 0 18px; font-size: 13px; font-weight: 600; cursor: pointer; }
+  #cbSend:disabled { opacity: 0.4; cursor: default; }
+
+  /* 指板上的和弦按法投影 */
+  #cbChordLayer { position: absolute; inset: 0; pointer-events: none; z-index: 40; }
+  .cb-fret-dot {
+    position: absolute; width: 30px; height: 30px; border-radius: 50%;
+    transform: translate(-50%, -50%) scale(0);
+    background: radial-gradient(circle at 35% 30%, #ffe9a0, #d4a24a 70%);
+    border: 2px solid #ffd97a; box-shadow: 0 0 14px #ffc85788;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 10px; font-weight: 700; color: #3a2c00;
+    animation: cbDotIn 0.18s ease-out forwards;
+  }
+  .cb-fret-mute {
+    position: absolute; transform: translate(-50%, -50%); color: #8f8fb866;
+    font-size: 11px; pointer-events: none;
+  }
+  @keyframes cbDotIn { to { transform: translate(-50%, -50%) scale(1); } }
+</style>
+
+<div id="cbDrawer">
+  <div class="cb-head">
+    <b>💬 CHORD AI</b><small>Claude Opus 4.8 · 在指板上演奏</small>
+    <button class="cb-close" id="cbClose">✕</button>
+  </div>
+  <div id="cbChat">
+    <div class="cb-msg bot">嗨!描述想要的感覺或貼 YouTube 連結,我生成和弦進行後可以直接<b>在指板上演奏</b> — 按法會即時亮在琴頸上 ✨</div>
+  </div>
+  <div class="cb-sug">
+    <button>溫暖的 lo-fi 和弦進行</button>
+    <button>卡農進行</button>
+    <button>爵士 2-5-1,C 大調</button>
+  </div>
+  <div class="cb-input-bar">
+    <textarea id="cbInput" placeholder="描述和弦進行,或貼 YouTube 連結…" rows="1"></textarea>
+    <button id="cbSend">送出</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  // ── Chord engine(與 chord-bot.html 同款)──
+  const NOTE_IDX = { C:0,'C#':1,Db:1,D:2,'D#':3,Eb:3,E:4,F:5,'F#':6,Gb:6,G:7,'G#':8,Ab:8,A:9,'A#':10,Bb:10,B:11 };
+  const OPEN_MIDI = [40, 45, 50, 55, 59, 64]; // shape idx 0 = 低音E弦
+  const OPEN_SHAPES = {
+    'C':[-1,3,2,0,1,0],'Cmaj7':[-1,3,2,0,0,0],'C7':[-1,3,2,3,1,0],'Cadd9':[-1,3,2,0,3,0],
+    'A':[-1,0,2,2,2,0],'Am':[-1,0,2,2,1,0],'A7':[-1,0,2,0,2,0],'Am7':[-1,0,2,0,1,0],
+    'Amaj7':[-1,0,2,1,2,0],'Asus2':[-1,0,2,2,0,0],'Asus4':[-1,0,2,2,3,0],
+    'G':[3,2,0,0,0,3],'G7':[3,2,0,0,0,1],'Gmaj7':[3,2,0,0,0,2],
+    'E':[0,2,2,1,0,0],'Em':[0,2,2,0,0,0],'E7':[0,2,0,1,0,0],'Em7':[0,2,0,0,0,0],
+    'Emaj7':[0,2,1,1,0,0],'Esus4':[0,2,2,2,0,0],
+    'D':[-1,-1,0,2,3,2],'Dm':[-1,-1,0,2,3,1],'D7':[-1,-1,0,2,1,2],'Dm7':[-1,-1,0,2,1,1],
+    'Dmaj7':[-1,-1,0,2,2,2],'Dsus2':[-1,-1,0,2,3,0],'Dsus4':[-1,-1,0,2,3,3],
+    'B7':[-1,2,1,2,0,2],'Fmaj7':[-1,-1,3,2,1,0],
+  };
+  const BARRE_E = { '':[0,2,2,1,0,0],'m':[0,2,2,0,0,0],'7':[0,2,0,1,0,0],'m7':[0,2,0,0,0,0],'maj7':[0,2,1,1,0,0],'sus4':[0,2,2,2,0,0] };
+  const BARRE_A = { '':[-1,0,2,2,2,0],'m':[-1,0,2,2,1,0],'7':[-1,0,2,0,2,0],'m7':[-1,0,2,0,1,0],'maj7':[-1,0,2,1,2,0],'sus2':[-1,0,2,2,0,0],'sus4':[-1,0,2,2,3,0],'dim':[-1,0,1,2,1,-1],'m7b5':[-1,0,1,0,1,-1] };
+  const QUALITY_FALLBACK = { '9':'7','11':'7','13':'7','add9':'','6':'','m6':'m','m9':'m7','madd9':'m','aug':'','dim7':'dim','7sus4':'sus4','maj9':'maj7','mmaj7':'m7','5':'' };
+
+  function parseChordName(name) {
+    const m = String(name).trim().match(/^([A-G][#b]?)(.*)$/);
+    if (!m) return null;
+    let q = m[2].replace(/^(maj|Maj|M)(?=7|9)/, 'maj').replace(/^(min|-)/, 'm');
+    if (q === 'M') q = '';
+    return { root: m[1], quality: q };
+  }
+  function getChordShape(name) {
+    const pc = parseChordName(name);
+    if (!pc || NOTE_IDX[pc.root] === undefined) return null;
+    let q = pc.quality;
+    for (let i = 0; i < 3 && !(OPEN_SHAPES[pc.root + q] || BARRE_E[q] || BARRE_A[q]); i++) {
+      if (QUALITY_FALLBACK[q] === undefined) break;
+      q = QUALITY_FALLBACK[q];
+    }
+    if (OPEN_SHAPES[pc.root + q]) return { frets: OPEN_SHAPES[pc.root + q].slice(), barre: 0 };
+    const idx = NOTE_IDX[pc.root];
+    const eF = ((idx - 4) % 12 + 12) % 12 || 12;
+    const aF = ((idx - 9) % 12 + 12) % 12 || 12;
+    const opts = [];
+    if (BARRE_E[q]) opts.push({ tpl: BARRE_E[q], fret: eF });
+    if (BARRE_A[q]) opts.push({ tpl: BARRE_A[q], fret: aF });
+    if (!opts.length) return null;
+    opts.sort((a, b) => a.fret - b.fret);
+    return { frets: opts[0].tpl.map(f => f < 0 ? -1 : f + opts[0].fret), barre: opts[0].fret };
+  }
+  const midiFreq = m => 440 * Math.pow(2, (m - 69) / 12);
+
+  // ── 指板投影層 ──
+  function chordLayer() {
+    let layer = document.getElementById('cbChordLayer');
+    if (!layer) {
+      layer = document.createElement('div');
+      layer.id = 'cbChordLayer';
+      document.getElementById('stringsAndNotes').appendChild(layer);
+    }
+    return layer;
+  }
+  function showChordOnFretboard(shape, chordName) {
+    const layer = chordLayer();
+    layer.innerHTML = '';
+    // ponytail: 投影假設標準調弦 6 弦吉他;viola 模式只發聲不投影
+    if (typeof currentInstrument !== 'undefined' && currentInstrument !== 'guitar') return;
+    const fretW = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--fret-w')) || 52;
+    const maxFret = (typeof state !== 'undefined' && state.numFrets) || 12;
+    shape.frets.forEach((f, i) => {
+      const s = 5 - i;                       // fretboard string 0 = 高音 e
+      const y = (s + 0.5) * 52;
+      if (f < 0) {
+        const x = document.createElement('div');
+        x.className = 'cb-fret-mute';
+        x.style.left = '22px'; x.style.top = y + 'px';
+        x.textContent = '✕';
+        layer.appendChild(x);
+        return;
+      }
+      if (f > maxFret) return;               // 超出目前顯示的琴格
+      const dot = document.createElement('div');
+      dot.className = 'cb-fret-dot';
+      dot.style.left = (f === 0 ? 36 + fretW * 0.1 : 36 + (f - 0.5) * fretW) + 'px';
+      dot.style.top = y + 'px';
+      dot.style.animationDelay = (i * 0.02) + 's';
+      dot.textContent = f === 0 ? '0' : f;
+      dot.title = chordName;
+      layer.appendChild(dot);
+    });
+  }
+  function clearChordOnFretboard() { const l = document.getElementById('cbChordLayer'); if (l) l.innerHTML = ''; }
+
+  // ── 演奏引擎:走 playString(有 FX chain 與精確 when 排程)──
+  const STYLES = {
+    strum:      { label: '掃弦 Strum', events: b => [ {t:0,fn:'d',v:1},{t:1,fn:'d',v:.7},{t:1.5,fn:'u',v:.5},{t:2.5,fn:'u',v:.55},{t:3,fn:'d',v:.75},{t:3.5,fn:'u',v:.5} ].filter(e => e.t < b) },
+    arpeggio:   { label: '分解和弦 Arpeggio', events: b => Array.from({ length: b * 2 }, (_, k) => ({ t: k * 0.5, fn: 'note', pick: [0,1,2,3,2,1][k % 6], v: .85 })) },
+    fingerpick: { label: '指彈 Travis', events: b => [ {t:0,fn:'note',pick:0,v:1},{t:.5,fn:'note',pick:2,v:.7},{t:1,fn:'note',pick:'alt',v:.85},{t:1.5,fn:'note',pick:3,v:.7},{t:2,fn:'note',pick:0,v:.95},{t:2.5,fn:'note',pick:2,v:.7},{t:3,fn:'note',pick:'alt',v:.85},{t:3.5,fn:'note',pick:3,v:.7} ].filter(e => e.t < b) },
+    block:      { label: '長音 Let Ring', events: () => [{ t: 0, fn: 'd', v: 1 }] },
+  };
+  const BASE_VOL = 0.42;
+
+  const player = { active: null, timer: null, ui: null };
+  function stopPlay() {
+    if (player.timer) clearInterval(player.timer);
+    player.timer = null; player.active = null;
+    clearChordOnFretboard();
+    if (player.ui) {
+      player.ui.card.querySelectorAll('.cb-chip.active').forEach(el => el.classList.remove('active'));
+      player.ui.btn.textContent = '▶ 在指板上演奏';
+      player.ui.btn.classList.remove('cb-stop');
+      player.ui = null;
+    }
+  }
+  function startPlay(prog, card) {
+    stopPlay();
+    const c = getAudioCtx();
+    const btn = card.querySelector('.cb-play');
+    const bpm = Math.max(40, Math.min(220, parseInt(card.querySelector('.cb-bpm').value) || 80));
+    const styleKey = card.querySelector('.cb-style').value;
+    const beat = 60 / bpm;
+    const shapes = prog.progression.map(ch => getChordShape(ch.chord));
+    const state_ = { idx: 0, nextBarTime: c.currentTime + 0.12, highlights: [] };
+    player.active = state_;
+    player.ui = { card, btn };
+    btn.textContent = '⏹ 停止';
+    btn.classList.add('cb-stop');
+
+    player.timer = setInterval(() => {
+      if (!player.active) return;
+      while (state_.nextBarTime < c.currentTime + 0.18) {
+        const step = prog.progression[state_.idx];
+        const shape = shapes[state_.idx];
+        const beats = step.beats || 4;
+        if (shape) {
+          const midis = [];
+          shape.frets.forEach((f, i) => { if (f >= 0) midis.push(OPEN_MIDI[i] + f); });
+          const bass = midis[0], top3 = midis.slice(-3);
+          const strum = (when, list, v) =>
+            list.forEach((m, k) => playString(midiFreq(m), 'other', BASE_VOL * v * (1 - k * 0.06), when + k * 0.014));
+          for (const ev of STYLES[styleKey].events(beats)) {
+            const t = state_.nextBarTime + ev.t * beat;
+            if (ev.fn === 'd') strum(t, midis, ev.v);
+            else if (ev.fn === 'u') strum(t, midis.slice(-4).reverse(), ev.v * 0.8);
+            else {
+              let m;
+              if (ev.pick === 'alt') m = midis[1] ?? bass;
+              else if (ev.pick === 0) m = bass;
+              else m = top3[ev.pick - 1] ?? midis[midis.length - 1];
+              playString(midiFreq(m), 'other', BASE_VOL * ev.v, t);
+            }
+          }
+        }
+        state_.highlights.push({ idx: state_.idx, time: state_.nextBarTime, shape, name: step.chord });
+        state_.nextBarTime += beats * beat;
+        state_.idx = (state_.idx + 1) % prog.progression.length;
+      }
+    }, 30);
+
+    (function raf() {
+      if (player.active !== state_) return;
+      while (state_.highlights.length && state_.highlights[0].time <= c.currentTime) {
+        const h = state_.highlights.shift();
+        card.querySelectorAll('.cb-chip').forEach((el, i) => el.classList.toggle('active', i === h.idx));
+        if (h.shape) showChordOnFretboard(h.shape, h.name);
+      }
+      requestAnimationFrame(raf);
+    })();
+  }
+
+  // ── 進行卡片 ──
+  function renderCard(prog) {
+    const card = document.createElement('div');
+    card.className = 'cb-card';
+    const meta = [prog.key && `調性 ${prog.key}`, prog.bpm && `${prog.bpm} BPM`, prog.style].filter(Boolean).join(' · ');
+    card.innerHTML = `
+      <div class="cb-meta">${meta}</div>
+      <div class="cb-chips">${prog.progression.map(ch => `<div class="cb-chip">${ch.chord}<small>${ch.beats || 4} 拍</small></div>`).join('')}</div>
+      <div class="cb-ctrl">
+        <button class="cb-play">▶ 在指板上演奏</button>
+        <label>彈法 <select class="cb-style">${Object.entries(STYLES).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('')}</select></label>
+        <label>BPM <input class="cb-bpm" type="number" value="${prog.bpm || 80}" min="40" max="220"></label>
+      </div>`;
+    card.querySelector('.cb-play').addEventListener('click', () => {
+      if (player.ui && player.ui.card === card) stopPlay();
+      else startPlay(prog, card);
+    });
+    return card;
+  }
+
+  // ── Claude 對話 ──
+  const SYSTEM_PROMPT = `你是一位吉他和弦進行專家助理,用繁體中文回覆,語氣友善簡潔。
+
+規則:
+1. 當使用者要求和弦進行、或你分析出一首歌的和弦進行時,先用 2-4 句話簡短說明,然後在回覆最後附上一個 \`\`\`json 程式碼區塊,格式:
+{"key":"C","bpm":80,"style":"pop ballad","progression":[{"chord":"C","beats":4},{"chord":"Am","beats":4},{"chord":"F","beats":4},{"chord":"G","beats":4}]}
+2. chord 名稱限用:大三和弦(C)、小三和弦(Cm)、屬七(C7)、大七(Cmaj7)、小七(Cm7)、sus2、sus4、dim、m7b5、add9、6、m6;根音可用 #/b。避免轉位與延伸和弦,若原曲有,簡化為上述和弦。
+3. progression 建議 4-8 個和弦,beats 為該和弦持續拍數(通常 2 或 4)。
+4. 收到「[YouTube 影片資訊]」時,根據歌名與演出者判斷該歌曲的和弦進行;若不完全確定,說明這是常見彈奏版本。
+5. 與音樂無關的問題,禮貌地引導回和弦主題。`;
+
+  const history = [];
+  async function callClaude(messages) {
+    try {
+      const r = await fetch('/api/chat', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ system: SYSTEM_PROMPT, messages }),
+      });
+      if (r.ok) return await r.json();
+      if (r.status !== 404) throw new Error((await r.json()).error?.message || `API 錯誤 ${r.status}`);
+    } catch (e) {
+      if (!(e instanceof TypeError) && !/404/.test(String(e))) throw e;
+    }
+    let key = localStorage.getItem('anthropic_key');
+    if (!key) {
+      key = prompt('靜態預覽沒有後端 proxy,請輸入你的 Anthropic API Key(只存在瀏覽器 localStorage):');
+      if (!key) throw new Error('需要 API Key 才能對話');
+      localStorage.setItem('anthropic_key', key.trim());
+    }
+    const r = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json', 'x-api-key': key.trim(),
+        'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true',
+      },
+      body: JSON.stringify({ model: 'claude-opus-4-8', max_tokens: 4096, system: SYSTEM_PROMPT, messages }),
+    });
+    if (!r.ok) {
+      if (r.status === 401) localStorage.removeItem('anthropic_key');
+      throw new Error((await r.json()).error?.message || `API 錯誤 ${r.status}`);
+    }
+    return await r.json();
+  }
+  async function resolveYoutube(text) {
+    const m = text.match(/https:\/\/(?:www\.)?(?:youtube\.com\/watch\?[^\s]+|youtu\.be\/[^\s]+|youtube\.com\/shorts\/[^\s]+)/);
+    if (!m) return text;
+    try {
+      let r = await fetch('/api/youtube?url=' + encodeURIComponent(m[0]));
+      if (!r.ok) r = await fetch('https://noembed.com/embed?url=' + encodeURIComponent(m[0]));
+      const info = await r.json();
+      if (info.title) return `${text}\n\n[YouTube 影片資訊] 標題:${info.title}|頻道:${info.author_name || '未知'}`;
+    } catch {}
+    return text + '\n\n[YouTube 影片資訊] 無法取得影片標題,請根據網址或詢問使用者歌名。';
+  }
+
+  // ── Drawer UI ──
+  const drawer = document.getElementById('cbDrawer');
+  const toggle = document.getElementById('cbToggle');
+  const chatEl = document.getElementById('cbChat');
+  const inputEl = document.getElementById('cbInput');
+  const sendBtn = document.getElementById('cbSend');
+
+  toggle.addEventListener('click', () => { drawer.classList.toggle('open'); toggle.classList.toggle('open'); });
+  document.getElementById('cbClose').addEventListener('click', () => { drawer.classList.remove('open'); toggle.classList.remove('open'); });
+
+  function addMsg(cls, text) {
+    const el = document.createElement('div');
+    el.className = 'cb-msg ' + cls;
+    el.textContent = text;
+    chatEl.appendChild(el);
+    chatEl.scrollTop = chatEl.scrollHeight;
+    return el;
+  }
+  function attachProgression(el, text) {
+    const jm = text.match(/```json\s*([\s\S]*?)```/);
+    el.textContent = jm ? text.replace(jm[0], '').trim() : text;
+    if (jm) {
+      try {
+        const prog = JSON.parse(jm[1]);
+        if (Array.isArray(prog.progression) && prog.progression.length) el.appendChild(renderCard(prog));
+      } catch {}
+    }
+  }
+  async function send() {
+    const raw = inputEl.value.trim();
+    if (!raw || sendBtn.disabled) return;
+    inputEl.value = '';
+    addMsg('user', raw);
+    sendBtn.disabled = true;
+    const pending = addMsg('bot cb-thinking', '思考中…');
+    try {
+      const content = await resolveYoutube(raw);
+      history.push({ role: 'user', content });
+      if (history.length > 20) history.splice(0, history.length - 20);
+      const resp = await callClaude(history);
+      if (resp.stop_reason === 'refusal') throw new Error('這個請求被拒絕了,換個方式問問看');
+      const text = (resp.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
+      history.push({ role: 'assistant', content: text });
+      pending.classList.remove('cb-thinking');
+      attachProgression(pending, text);
+    } catch (e) {
+      pending.remove();
+      addMsg('cb-err', '⚠ ' + e.message);
+      history.pop();
+    } finally {
+      sendBtn.disabled = false;
+      chatEl.scrollTop = chatEl.scrollHeight;
+      inputEl.focus();
+    }
+  }
+  sendBtn.addEventListener('click', send);
+  inputEl.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
+  drawer.querySelectorAll('.cb-sug button').forEach(b =>
+    b.addEventListener('click', () => { inputEl.value = b.textContent; send(); }));
+
+  // ── 從 chord-bot.html 接手進行(localStorage handoff)──
+  try {
+    const raw = localStorage.getItem('chordbot_handoff');
+    if (raw) {
+      localStorage.removeItem('chordbot_handoff');
+      const prog = JSON.parse(raw);
+      if (Array.isArray(prog.progression) && prog.progression.length) {
+        drawer.classList.add('open'); toggle.classList.add('open');
+        const el = addMsg('bot', `已從 Chord Bot 帶入和弦進行,按下方按鈕直接在指板上演奏 🎸`);
+        el.appendChild(renderCard(prog));
+      }
+    }
+  } catch {}
+})();
 </script>
 </body>
 </html>
